@@ -115,8 +115,8 @@ export function OwnerModal({
     shippingFreeMinSubtotal: String(settings.shippingFreeMinSubtotal ?? 100000),
     firstMonthPromoDays: String(settings.firstMonthPromoDays ?? 30),
   });
-  const [duitkuHealthText, setDuitkuHealthText] = useState('');
-  const [duitkuHealthOk, setDuitkuHealthOk] = useState<boolean | null>(null);
+  const [mayarHealthText, setMayarHealthText] = useState('');
+  const [mayarHealthOk, setMayarHealthOk] = useState<boolean | null>(null);
 
   // Tab 6: Security PIN state
   const [pinOld, setPinOld] = useState('');
@@ -352,20 +352,20 @@ export function OwnerModal({
     onShowToast(`Kode promo ${code} disimpan!`);
   }
 
-  async function handleTestDuitku() {
-    const rawUrl = (settingsDraft.duitkuUrl || '').trim().replace(/\/+$/, '');
+  async function handleTestMayar() {
+    const rawUrl = (settingsDraft.mayarUrl || '').trim().replace(/\/+$/, '');
     if (
       rawUrl &&
       (!/^https:\/\//i.test(rawUrl) || /^https:\/\/(localhost|127\.0\.0\.1)/i.test(rawUrl))
     ) {
-      setDuitkuHealthText(
-        'Gunakan URL HTTPS publik server Duitku (atau kosongkan untuk memakai server bawaan).'
+      setMayarHealthText(
+        'Gunakan URL HTTPS publik server Mayar (atau kosongkan untuk memakai server bawaan).'
       );
-      setDuitkuHealthOk(false);
+      setMayarHealthOk(false);
       return;
     }
-    setDuitkuHealthText('Mengecek...');
-    setDuitkuHealthOk(null);
+    setMayarHealthText('Mengecek...');
+    setMayarHealthOk(null);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -375,18 +375,21 @@ export function OwnerModal({
         gateway?: string;
         mode?: string;
         configured?: boolean;
+        webhookConfigured?: boolean;
       };
-      setDuitkuHealthText(
-        `Terhubung (${data.gateway || 'duitku'} • ${data.mode || 'sandbox'}) • ${
+      setMayarHealthText(
+        `Terhubung (${data.gateway || 'mayar'} • ${data.mode || 'sandbox'}) • ${
           data.configured
-            ? 'Kredensial siap'
-            : 'DUITKU_MERCHANT_CODE / DUITKU_API_KEY belum diisi di Secrets'
+            ? data.webhookConfigured
+              ? 'API Key & Webhook siap'
+              : 'API Key siap (MAYAR_WEBHOOK_SECRET belum diisi)'
+            : 'MAYAR_API_KEY belum diisi di Secrets'
         }`
       );
-      setDuitkuHealthOk(true);
+      setMayarHealthOk(true);
     } catch {
-      setDuitkuHealthText('Tidak dapat terhubung ke server tersebut.');
-      setDuitkuHealthOk(false);
+      setMayarHealthText('Tidak dapat terhubung ke server tersebut.');
+      setMayarHealthOk(false);
     } finally {
       clearTimeout(timer);
     }
@@ -416,7 +419,7 @@ export function OwnerModal({
       lat: Number.isFinite(latVal) ? latVal : -6.6957929,
       lng: Number.isFinite(lngVal) ? lngVal : 108.4284848,
       ...FIXED_PAYMENT_SETTINGS,
-      duitkuUrl: settingsDraft.duitkuUrl.trim().replace(/\/+$/, ''),
+      mayarUrl: settingsDraft.mayarUrl.trim().replace(/\/+$/, ''),
       shippingBaseKm: Number.isFinite(baseKmVal) ? Math.min(25, Math.max(0.5, baseKmVal)) : 1,
       shippingBaseFee: Number.isFinite(baseFeeVal) ? Math.max(0, baseFeeVal) : 2000,
       shippingPerKmFee: Number.isFinite(perKmVal) ? Math.max(0, perKmVal) : 2000,
@@ -431,7 +434,7 @@ export function OwnerModal({
           : '2026-12-18',
       firstMonthPromoDays: Number.isFinite(fmDaysVal) ? Math.min(365, Math.max(1, fmDaysVal)) : 30,
     });
-    onShowToast('Pengaturan Maps, ongkir, pembayaran & Duitku berhasil disimpan!');
+    onShowToast('Pengaturan Maps, ongkir, pembayaran & Mayar berhasil disimpan!');
   }
 
   function handleChangePinSubmit(e: React.FormEvent) {
@@ -1443,22 +1446,22 @@ export function OwnerModal({
                         <div className="flex items-center justify-between gap-3">
                           <div>
                             <h3 className="font-heading font-extrabold text-sm text-roast">
-                              Payment Gateway Duitku (Otomatis)
+                              Payment Gateway Mayar (Otomatis)
                             </h3>
                             <p className="text-[11px] text-roast/70">
-                              Aktifkan pembayaran otomatis via Duitku (QRIS, Virtual Account, &amp;
+                              Aktifkan pembayaran otomatis via Mayar (QRIS, Virtual Account, &amp;
                               E-Wallet). Kosongkan URL untuk memakai server bawaan.
                             </p>
                           </div>
                           <label className="inline-flex items-center cursor-pointer shrink-0">
                             <input
-                              id="set-duitku-enabled"
+                              id="set-mayar-enabled"
                               type="checkbox"
-                              checked={settingsDraft.duitkuEnabled}
+                              checked={settingsDraft.mayarEnabled}
                               onChange={(e) =>
                                 setSettingsDraft((prev) => ({
                                   ...prev,
-                                  duitkuEnabled: e.target.checked,
+                                  mayarEnabled: e.target.checked,
                                 }))
                               }
                               className="sr-only peer"
@@ -1467,44 +1470,47 @@ export function OwnerModal({
                           </label>
                         </div>
                         <div>
-                          <label htmlFor="set-duitku-url" className="block text-xs font-semibold text-roast/80 mb-1">
-                            URL Server Duitku Eksternal (opsional, HTTPS)
+                          <label htmlFor="set-mayar-url" className="block text-xs font-semibold text-roast/80 mb-1">
+                            URL Server Mayar Eksternal (opsional, HTTPS)
                           </label>
                           <input
-                            id="set-duitku-url"
+                            id="set-mayar-url"
                             type="url"
-                            value={settingsDraft.duitkuUrl}
+                            value={settingsDraft.mayarUrl}
                             onChange={(e) =>
                               setSettingsDraft((prev) => ({
                                 ...prev,
-                                duitkuUrl: e.target.value,
+                                mayarUrl: e.target.value,
                               }))
                             }
                             placeholder="Kosongkan untuk memakai server bawaan (/api/*)"
                             className="w-full px-3.5 py-2 rounded-xl bg-cream border border-cream-border text-sm text-roast focus:outline-none focus:border-terracotta"
                           />
                         </div>
+                        <p className="text-[11px] text-roast/65">
+                          Webhook Mayar: <code className="font-mono text-roast">/api/mayar/webhook?token=MAYAR_WEBHOOK_SECRET</code>
+                        </p>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
-                            id="btn-test-duitku"
+                            id="btn-test-mayar"
                             type="button"
-                            onClick={handleTestDuitku}
+                            onClick={handleTestMayar}
                             className="px-3.5 py-1.5 rounded-full bg-cream border border-cream-border hover:border-terracotta text-xs font-bold text-roast transition-colors"
                           >
                             Cek Koneksi Server
                           </button>
-                          {duitkuHealthText && (
+                          {mayarHealthText && (
                             <span
-                              id="duitku-health-status"
+                              id="mayar-health-status"
                               className={`text-[11px] font-semibold ${
-                                duitkuHealthOk === true
+                                mayarHealthOk === true
                                   ? 'text-leaf'
-                                  : duitkuHealthOk === false
+                                  : mayarHealthOk === false
                                     ? 'text-terracotta'
                                     : 'text-roast/70'
                               }`}
                             >
-                              {duitkuHealthText}
+                              {mayarHealthText}
                             </span>
                           )}
                         </div>
@@ -1743,7 +1749,7 @@ export function OwnerModal({
                       pelanggan dari keranjang PO langsung masuk ke daftar ini di browser perangkatmu
                       (untuk mutasi pembayaran otomatis lintas metode QRIS, Virtual Account, &amp;
                       E-Wallet, sistem ini terhubung langsung ke server &amp; payment gateway{' '}
-                      <strong>Duitku</strong>).
+                      <strong>Mayar</strong>).
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-heading font-extrabold text-base text-roast">

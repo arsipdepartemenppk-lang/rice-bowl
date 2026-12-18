@@ -21,9 +21,9 @@ import {
   STORAGE_KEYS,
   calculateOrderPricing,
   getAllOrderableItems,
-  getDuitkuApiBase,
+  getMayarApiBase,
   getWibStatus,
-  isDuitkuReady,
+  isMayarReady,
   loadStoredJson,
   saveStoredJson,
   type CustomerForm,
@@ -78,6 +78,11 @@ export default function App() {
     return {
       ...DEFAULT_SETTINGS,
       ...(parsed || {}),
+      mayarEnabled:
+        typeof parsed?.mayarEnabled === 'boolean'
+          ? parsed.mayarEnabled
+          : DEFAULT_SETTINGS.mayarEnabled,
+      mayarUrl: typeof parsed?.mayarUrl === 'string' ? parsed.mayarUrl : DEFAULT_SETTINGS.mayarUrl,
       ...FIXED_PAYMENT_SETTINGS,
     };
   });
@@ -194,7 +199,7 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const upsertDuitkuNotif = useCallback(
+  const upsertMayarNotif = useCallback(
     (payload: {
       order_id: string;
       payment_status?: string;
@@ -217,7 +222,7 @@ export default function App() {
         hour: '2-digit',
         minute: '2-digit',
       });
-      const methodLbl = `Duitku (${payload.payment_type || 'Otomatis'})`;
+      const methodLbl = `Mayar (${payload.payment_type || 'Otomatis'})`;
 
       setNotifs((prev) => {
         const idx = prev.findIndex((n) => n.id === payload.order_id);
@@ -236,7 +241,7 @@ export default function App() {
               method: methodLbl,
               total: Number(payload.gross_amount || 0),
               promo: null,
-              itemsSummary: 'Transaksi Duitku otomatis',
+              itemsSummary: 'Transaksi Mayar otomatis',
               proof: null,
               status: mappedStatus,
             },
@@ -250,10 +255,10 @@ export default function App() {
     []
   );
 
-  // Duitku SSE stream
+  // Mayar SSE stream
   useEffect(() => {
-    if (!isDuitkuReady(settings) || typeof EventSource === 'undefined') return;
-    const base = getDuitkuApiBase(settings);
+    if (!isMayarReady(settings) || typeof EventSource === 'undefined') return;
+    const base = getMayarApiBase(settings);
     let es: EventSource | null = null;
     try {
       es = new EventSource(`${base}/api/events`);
@@ -266,9 +271,9 @@ export default function App() {
             gross_amount?: number;
             customer?: { name?: string; address?: string };
           };
-          upsertDuitkuNotif(data);
+          upsertMayarNotif(data);
           if (data.payment_status === 'paid') {
-            showToast(`LUNAS! Pembayaran ${data.order_id} diterima via Duitku.`);
+            showToast(`LUNAS! Pembayaran ${data.order_id} diterima via Mayar.`);
           } else {
             showToast(`Update pembayaran ${data.order_id}: ${data.payment_status || 'pending'}`);
           }
@@ -282,7 +287,7 @@ export default function App() {
     return () => {
       if (es) es.close();
     };
-  }, [settings.duitkuEnabled, settings.duitkuUrl, upsertDuitkuNotif, showToast]);
+  }, [settings.mayarEnabled, settings.mayarUrl, upsertMayarNotif, showToast]);
 
   const allOrderable = useMemo(
     () => getAllOrderableItems(menuItems, packages),
@@ -539,7 +544,7 @@ export default function App() {
         onUpdateQty={(id, delta) => updateCartQty(id, delta)}
         onRemoveItem={removeCartItem}
         onAddPaymentNotif={handleAddPaymentNotif}
-        onUpsertDuitkuNotif={upsertDuitkuNotif}
+        onUpsertMayarNotif={upsertMayarNotif}
         onShowToast={showToast}
         onCopy={copyText}
       />

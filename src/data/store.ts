@@ -59,8 +59,8 @@ export interface StoreSettings {
   bankName: string;
   bankNumber: string;
   bankHolder: string;
-  duitkuEnabled: boolean;
-  duitkuUrl: string;
+  mayarEnabled: boolean;
+  mayarUrl: string;
   shippingBaseKm: number;
   shippingBaseFee: number;
   shippingPerKmFee: number;
@@ -159,8 +159,8 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   lat: -6.6957929,
   lng: 108.4284848,
   ...FIXED_PAYMENT_SETTINGS,
-  duitkuEnabled: true,
-  duitkuUrl: '',
+  mayarEnabled: true,
+  mayarUrl: '',
   shippingBaseKm: 1,
   shippingBaseFee: 2000,
   shippingPerKmFee: 2000,
@@ -609,19 +609,19 @@ export function getGmapsSearchUrl(settings: StoreSettings): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
-export function getDuitkuApiBase(settings: StoreSettings): string {
-  const raw = (settings.duitkuUrl || '').trim().replace(/\/+$/, '');
+export function getMayarApiBase(settings: StoreSettings): string {
+  const raw = (settings.mayarUrl || '').trim().replace(/\/+$/, '');
   if (!raw) return '';
   if (!/^https:\/\//i.test(raw)) return '';
   if (/^https:\/\/(localhost|127\.0\.0\.1)/i.test(raw)) return '';
   return raw;
 }
 
-export function isDuitkuReady(settings: StoreSettings): boolean {
-  if (!settings.duitkuEnabled) return false;
-  const raw = (settings.duitkuUrl || '').trim();
+export function isMayarReady(settings: StoreSettings): boolean {
+  if (!settings.mayarEnabled) return false;
+  const raw = (settings.mayarUrl || '').trim();
   if (!raw) return true;
-  return Boolean(getDuitkuApiBase(settings));
+  return Boolean(getMayarApiBase(settings));
 }
 
 export function getWibNow(): { day: number; minutes: number } {
@@ -803,7 +803,7 @@ export function buildWhatsAppMessage(params: {
         ? settings.bankNumber
           ? `Rekening ${bankLabel} (${settings.bankNumber})`
           : `Rekening ${bankLabel} (mohon info nomor rekeningnya)`
-        : 'Bayar di Tempat (COD — sisa 55% saat diantar, DP 45% dibayar di awal via DANA/BCA/Duitku)';
+        : 'Bayar di Tempat (COD — sisa 55% saat diantar, DP 45% dibayar di awal via DANA/BCA/Mayar)';
 
   lines.push(`Opsi Pembayaran: ${payLabel}`);
   if (nama) lines.push(`Nama: ${nama}`);

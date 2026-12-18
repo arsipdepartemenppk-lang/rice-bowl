@@ -43,7 +43,7 @@ const FAQ_ITEMS: FaqItemData[] = [
         Ongkos kirim otomatis terhitung di Keranjang PO berdasarkan jarak antar dari dapur Pegagan,
         subsidi jumlah pesanan, serta kode promo ongkir (termasuk promo 1 bulan pertama). Pelanggan
         bisa memilih opsi <strong>Bayar di Tempat (COD)</strong>, <strong>DANA</strong>,{' '}
-        <strong>Rekening BCA</strong>, atau bayar otomatis via <strong>Duitku</strong> — khusus
+        <strong>Rekening BCA</strong>, atau bayar otomatis via <strong>Mayar</strong> — khusus
         pesanan PO wajib bayar dulu <strong>DP sebesar 45%</strong> di awal.
       </>
     ),

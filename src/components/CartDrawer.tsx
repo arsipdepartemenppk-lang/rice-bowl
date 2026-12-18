@@ -5,8 +5,8 @@ import {
   calculateOrderPricing,
   formatRupiah,
   getAllOrderableItems,
-  getDuitkuApiBase,
-  isDuitkuReady,
+  getMayarApiBase,
+  isMayarReady,
   type CustomerForm,
   type MenuItem,
   type PackageItem,
@@ -18,28 +18,12 @@ import {
 } from '../data/store';
 import { CartDeliveryPicker } from './CartDeliveryPicker';
 
-interface DuitkuCallbackResult {
-  merchantOrderId?: string;
-  reference?: string;
-  amount?: string;
-  resultCode?: string;
-}
-
-declare global {
-  interface Window {
-    checkout?: {
-      process: (
-        reference: string,
-        options?: {
-          defaultLanguage?: 'id' | 'en';
-          successEvent?: (result: DuitkuCallbackResult) => void;
-          pendingEvent?: (result: DuitkuCallbackResult) => void;
-          errorEvent?: (result: DuitkuCallbackResult) => void;
-          closeEvent?: (result?: unknown) => void;
-        }
-      ) => void;
-    };
-  }
+interface MayarPaymentInfo {
+  orderId: string;
+  invoiceId: string;
+  paymentUrl: string;
+  grossAmount: number;
+  status: 'pending' | 'paid' | 'cancel';
 }
 
 interface CartDrawerProps {
@@ -61,7 +45,7 @@ interface CartDrawerProps {
   onUpdateQty: (id: string, delta: number) => void;
   onRemoveItem: (id: string) => void;
   onAddPaymentNotif: (notif: PaymentNotif) => void;
-  onUpsertDuitkuNotif: (payload: {
+  onUpsertMayarNotif: (payload: {
     order_id: string;
     payment_status?: string;
     payment_type?: string;
@@ -91,7 +75,7 @@ export function CartDrawer({
   onUpdateQty,
   onRemoveItem,
   onAddPaymentNotif,
-  onUpsertDuitkuNotif,
+  onUpsertMayarNotif,
   onShowToast,
   onCopy,
 }: CartDrawerProps) {
@@ -99,10 +83,10 @@ export function CartDrawer({
   const [promoManualError, setPromoManualError] = useState<string | null>(null);
   const [pendingProofDataUrl, setPendingProofDataUrl] = useState<string | null>(null);
   const [confirmPaidMessage, setConfirmPaidMessage] = useState<string | null>(null);
-  const [duitkuBusy, setDuitkuBusy] = useState(false);
-  const [duitkuFallbackUrl, setDuitkuFallbackUrl] = useState<string | null>(null);
+  const [mayarBusy, setMayarBusy] = useState(false);
+  const [mayarChecking, setMayarChecking] = useState(false);
+  const [mayarPaymentInfo, setMayarPaymentInfo] = useState<MayarPaymentInfo | null>(null);
   const proofInputRef = useRef<HTMLInputElement | null>(null);
-  const loadedDuitkuUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (appliedPromoCode) {
@@ -137,7 +121,7 @@ export function CartDrawer({
   const bankLabel = (settings.bankName || 'BCA').trim() || 'BCA';
 
   useEffect(() => {
-    setDuitkuFallbackUrl(null);
+    setMayarPaymentInfo(null);
     setConfirmPaidMessage(null);
   }, [chargeAmount, count, selectedPayMethod, paymentScheme]);
 
@@ -288,64 +272,90 @@ export function CartDrawer({
     onShowToast(`Konfirmasi ${paymentScheme === 'dp45' ? 'DP 45%' : 'bayar'} ${orderId} masuk ke Notifikasi Pemilik!`);
   }
 
-  function loadDuitkuScript(popJsUrl: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (
-        !/^https:\/\/app-(sandbox|prod)\.duitku\.com\/lib\/js\/duitku\.js$/i.test(popJsUrl)
-      ) {
-        reject(new Error('URL script Duitku tidak valid'));
+  async function checkMayarStatus(info: MayarPaymentInfo, silent = false) {
+    if (!isMayarReady(settings)) return;
+    const base = getMayarApiBase(settings);
+    if (!silent) setMayarChecking(true);
+    try {
+      const res = await fetch(
+        `${base}/api/mayar/status?invoiceId=${encodeURIComponent(info.invoiceId)}&orderId=${encodeURIComponent(info.orderId)}`
+      );
+      if (!res.ok) {
+        if (!silent) onShowToast('Gagal memeriksa status pembayaran Mayar.', false);
         return;
       }
-      if (window.checkout && loadedDuitkuUrlRef.current === popJsUrl) {
-        resolve();
-        return;
-      }
-      const existing = document.getElementById('duitku-pop-js');
-      if (existing) existing.remove();
-      const script = document.createElement('script');
-      script.id = 'duitku-pop-js';
-      script.src = popJsUrl;
-      script.onload = () => {
-        loadedDuitkuUrlRef.current = popJsUrl;
-        resolve();
+      const data = (await res.json()) as {
+        order_id?: string;
+        payment_status?: 'paid' | 'pending' | 'cancel';
+        payment_type?: string;
+        gross_amount?: number;
       };
-      script.onerror = () => reject(new Error('Gagal memuat Duitku POP JS'));
-      document.head.appendChild(script);
-    });
+      const nextStatus = data.payment_status || 'pending';
+      setMayarPaymentInfo((prev) =>
+        prev && prev.invoiceId === info.invoiceId ? { ...prev, status: nextStatus } : prev
+      );
+      onUpsertMayarNotif({
+        order_id: info.orderId,
+        payment_status: nextStatus,
+        payment_type: data.payment_type || 'Mayar',
+        gross_amount: data.gross_amount ?? info.grossAmount,
+        customer: {
+          name: customer.nama.trim() || 'Pelanggan',
+          address: customer.alamat.trim(),
+        },
+      });
+      if (nextStatus === 'paid') {
+        onShowToast(`LUNAS! Pembayaran ${info.orderId} diterima via Mayar.`);
+      } else if (nextStatus === 'cancel') {
+        onShowToast(`Tagihan Mayar ${info.orderId} kadaluarsa atau dibatalkan.`, false);
+      } else if (!silent) {
+        onShowToast(`Menunggu pembayaran Mayar untuk ${info.orderId}.`);
+      }
+    } catch {
+      if (!silent) onShowToast('Tidak dapat memeriksa status tagihan Mayar.', false);
+    } finally {
+      if (!silent) setMayarChecking(false);
+    }
   }
 
-  async function handleDuitkuPay() {
+  useEffect(() => {
+    if (!isOpen || !mayarPaymentInfo || mayarPaymentInfo.status !== 'pending') return;
+    const interval = setInterval(() => {
+      void checkMayarStatus(mayarPaymentInfo, true);
+    }, 6000);
+    return () => clearInterval(interval);
+  }, [isOpen, mayarPaymentInfo?.invoiceId, mayarPaymentInfo?.status]);
+
+  async function handleMayarPay() {
     if (itemsInCart.length === 0) {
       onShowToast('Keranjang masih kosong.', false);
       return;
     }
-    if (!isDuitkuReady(settings)) {
-      onShowToast('Aktifkan atau periksa URL HTTPS server Duitku di Panel Pemilik.', false);
+    if (!isMayarReady(settings)) {
+      onShowToast('Aktifkan atau periksa URL HTTPS server Mayar di Panel Pemilik.', false);
       return;
     }
-    const base = getDuitkuApiBase(settings);
-    setDuitkuBusy(true);
-    setDuitkuFallbackUrl(null);
+    const base = getMayarApiBase(settings);
+    setMayarBusy(true);
+    setMayarPaymentInfo(null);
     try {
-      const cfgRes = await fetch(`${base}/api/duitku/config`);
-      if (!cfgRes.ok) throw new Error('Gagal membaca konfigurasi Duitku');
-      let cfg: { popJsUrl?: string; env?: string; configured?: boolean } = {};
+      const cfgRes = await fetch(`${base}/api/mayar/config`);
+      if (!cfgRes.ok) throw new Error('Gagal membaca konfigurasi Mayar');
+      let cfg: { env?: string; configured?: boolean } = {};
       try {
         cfg = (await cfgRes.json()) as typeof cfg;
       } catch {
-        throw new Error('Respons konfigurasi Duitku tidak valid.');
+        throw new Error('Respons konfigurasi Mayar tidak valid.');
       }
-      if (!cfg.configured || !cfg.popJsUrl) {
+      if (!cfg.configured) {
         onShowToast(
-          'Server Duitku belum dikonfigurasi. Isi DUITKU_MERCHANT_CODE & DUITKU_API_KEY di Secrets.',
+          'Server Mayar belum dikonfigurasi. Isi MAYAR_API_KEY di Secrets.',
           false
         );
         return;
       }
 
-      await loadDuitkuScript(cfg.popJsUrl);
-
-      const txRes = await fetch(`${base}/api/duitku/create-transaction`, {
+      const txRes = await fetch(`${base}/api/mayar/create-transaction`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -369,7 +379,7 @@ export function CartDrawer({
       });
       let tx: {
         order_id?: string;
-        reference?: string;
+        invoice_id?: string;
         paymentUrl?: string;
         gross_amount?: number;
         error?: string;
@@ -379,62 +389,48 @@ export function CartDrawer({
       } catch {
         tx = {};
       }
-      if (!txRes.ok || !tx.order_id || !tx.reference) {
-        throw new Error(tx.error || 'Gagal membuat transaksi Duitku');
+      if (
+        !txRes.ok ||
+        !tx.order_id ||
+        !tx.invoice_id ||
+        !tx.paymentUrl ||
+        !/^https:\/\//i.test(tx.paymentUrl)
+      ) {
+        throw new Error(tx.error || 'Gagal membuat tagihan pembayaran Mayar');
       }
 
-      const orderId = tx.order_id;
-      const grossAmount = tx.gross_amount;
-      const customerPayload = {
-        name: customer.nama.trim() || 'Pelanggan',
-        address: customer.alamat.trim(),
+      const info: MayarPaymentInfo = {
+        orderId: tx.order_id,
+        invoiceId: tx.invoice_id,
+        paymentUrl: tx.paymentUrl,
+        grossAmount: Number(tx.gross_amount || chargeAmount),
+        status: 'pending',
       };
+      setMayarPaymentInfo(info);
 
-      if (window.checkout && tx.reference) {
-        window.checkout.process(tx.reference, {
-          defaultLanguage: 'id',
-          successEvent: () => {
-            onUpsertDuitkuNotif({
-              order_id: orderId,
-              payment_status: 'paid',
-              payment_type: 'Duitku POP',
-              gross_amount: grossAmount,
-              customer: customerPayload,
-            });
-            onShowToast(`Pembayaran ${orderId} berhasil via Duitku!`);
-          },
-          pendingEvent: () => {
-            onUpsertDuitkuNotif({
-              order_id: orderId,
-              payment_status: 'pending',
-              payment_type: 'Duitku POP',
-              gross_amount: grossAmount,
-              customer: customerPayload,
-            });
-            onShowToast(`Menunggu pembayaran Duitku untuk ${orderId}.`);
-          },
-          errorEvent: () => {
-            onShowToast('Pembayaran Duitku gagal atau dibatalkan.', false);
-          },
-          closeEvent: () => {
-            onShowToast('Jendela pembayaran Duitku ditutup.');
-          },
-        });
-      } else if (tx.paymentUrl && /^https:\/\//i.test(tx.paymentUrl)) {
-        setDuitkuFallbackUrl(tx.paymentUrl);
-      }
+      onUpsertMayarNotif({
+        order_id: info.orderId,
+        payment_status: 'pending',
+        payment_type: 'Mayar Invoice',
+        gross_amount: info.grossAmount,
+        customer: {
+          name: customer.nama.trim() || 'Pelanggan',
+          address: customer.alamat.trim(),
+        },
+      });
+      onShowToast(`Tagihan Mayar ${info.orderId} siap! Klik link bayar di keranjang.`);
     } catch (err) {
       const msg =
         err instanceof Error && err.message
           ? err.message
-          : 'Tidak dapat membuka Duitku. Cek koneksi server di Panel Pemilik.';
+          : 'Tidak dapat membuat tagihan Mayar. Cek koneksi server di Panel Pemilik.';
       onShowToast(msg, false);
     } finally {
-      setDuitkuBusy(false);
+      setMayarBusy(false);
     }
   }
 
-  const duitkuReady = isDuitkuReady(settings) && count > 0;
+  const mayarReady = isMayarReady(settings) && count > 0;
 
   return (
     <>
@@ -790,7 +786,7 @@ export function CartDrawer({
                     tunai saat pesanan rice bowl tiba.
                   </p>
                   <p className="text-[10px] text-terracotta font-semibold">
-                    Khusus PO wajib bayar dulu DP 45% ({count > 0 ? formatRupiah(pricing.dpAmount) : '45%'}) via DANA, Rekening {bankLabel}, atau tombol Duitku di bawah untuk mengunci pesanan.
+                    Khusus PO wajib bayar dulu DP 45% ({count > 0 ? formatRupiah(pricing.dpAmount) : '45%'}) via DANA, Rekening {bankLabel}, atau tombol Mayar di bawah untuk mengunci pesanan.
                   </p>
                 </div>
               )}
@@ -978,12 +974,12 @@ export function CartDrawer({
               : 'Khusus PO wajib DP 45% di awal • Ongkir otomatis sesuai jarak, jumlah pesanan, & promo.'}
           </p>
 
-          {duitkuReady && (
+          {mayarReady && (
             <button
-              id="btn-pay-duitku"
+              id="btn-pay-mayar"
               type="button"
-              disabled={duitkuBusy}
-              onClick={handleDuitkuPay}
+              disabled={mayarBusy}
+              onClick={handleMayarPay}
               className="w-full inline-flex items-center justify-center gap-2 bg-[#0B4F8A] hover:bg-[#083C69] text-white font-bold text-xs sm:text-sm py-2.5 px-4 rounded-full transition-colors shadow-sm disabled:opacity-60"
             >
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
@@ -994,24 +990,56 @@ export function CartDrawer({
                 />
               </svg>
               <span>
-                {duitkuBusy
-                  ? 'Menyiapkan pembayaran Duitku...'
+                {mayarBusy
+                  ? 'Menyiapkan pembayaran Mayar...'
                   : paymentScheme === 'dp45'
-                    ? `Bayar DP 45% via Duitku (${formatRupiah(chargeAmount)})`
-                    : `Bayar Lunas via Duitku (${formatRupiah(chargeAmount)})`}
+                    ? `Bayar DP 45% via Mayar (${formatRupiah(chargeAmount)})`
+                    : `Bayar Lunas via Mayar (${formatRupiah(chargeAmount)})`}
               </span>
             </button>
           )}
 
-          {duitkuFallbackUrl && (
-            <a
-              href={duitkuFallbackUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block w-full text-center text-xs font-bold text-[#0B4F8A] underline"
-            >
-              Buka Halaman Pembayaran Duitku &rarr;
-            </a>
+          {mayarPaymentInfo && (
+            <div className="bg-cream-soft border border-[#0B4F8A]/25 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-roast">Tagihan {mayarPaymentInfo.orderId}</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    mayarPaymentInfo.status === 'paid'
+                      ? 'bg-leaf/15 text-leaf'
+                      : mayarPaymentInfo.status === 'cancel'
+                        ? 'bg-terracotta/15 text-terracotta'
+                        : 'bg-gold/25 text-roast'
+                  }`}
+                >
+                  {mayarPaymentInfo.status === 'paid'
+                    ? 'Lunas'
+                    : mayarPaymentInfo.status === 'cancel'
+                      ? 'Kadaluarsa'
+                      : 'Menunggu Bayar'}
+                </span>
+              </div>
+              {mayarPaymentInfo.status === 'pending' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={mayarPaymentInfo.paymentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 text-center bg-[#0B4F8A] hover:bg-[#083C69] text-white font-bold text-xs py-2 px-3 rounded-full transition-colors"
+                  >
+                    Buka Halaman Pembayaran Mayar &rarr;
+                  </a>
+                  <button
+                    type="button"
+                    disabled={mayarChecking}
+                    onClick={() => void checkMayarStatus(mayarPaymentInfo, false)}
+                    className="px-3 py-2 rounded-full bg-cream border border-cream-border hover:border-terracotta text-xs font-bold text-roast transition-colors disabled:opacity-60"
+                  >
+                    {mayarChecking ? 'Mengecek...' : 'Cek Status'}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">

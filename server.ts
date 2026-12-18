@@ -24,28 +24,38 @@ interface OrderItemInput {
   qty?: unknown;
 }
 
+interface TrackedMayarOrder {
+  orderId: string;
+  invoiceId: string;
+  transactionId: string;
+  grossAmount: number;
+  customerName: string;
+  customerAddress: string;
+  paymentScheme: 'dp45' | 'full';
+  status: 'pending' | 'paid' | 'cancel';
+  createdAt: number;
+}
+
 const sseClients = new Set<SseClient>();
+const trackedOrdersByOrderId = new Map<string, TrackedMayarOrder>();
+const trackedOrdersByInvoiceId = new Map<string, TrackedMayarOrder>();
+const trackedOrdersByTransactionId = new Map<string, TrackedMayarOrder>();
 let nextClientId = 1;
 
-function getDuitkuSettings() {
-  const merchantCode = (process.env.DUITKU_MERCHANT_CODE || '').trim();
-  const apiKey = (process.env.DUITKU_API_KEY || '').trim();
-  const envRaw = (process.env.DUITKU_ENV || 'sandbox').trim().toLowerCase();
+function getMayarSettings() {
+  const apiKey = (process.env.MAYAR_API_KEY || '').trim();
+  const webhookSecret = (process.env.MAYAR_WEBHOOK_SECRET || '').trim();
+  const envRaw = (process.env.MAYAR_ENV || 'sandbox').trim().toLowerCase();
   const isProduction = envRaw === 'production' || envRaw === 'prod';
-  const apiBase = isProduction
-    ? 'https://api-prod.duitku.com'
-    : 'https://api-sandbox.duitku.com';
-  const popJsUrl = isProduction
-    ? 'https://app-prod.duitku.com/lib/js/duitku.js'
-    : 'https://app-sandbox.duitku.com/lib/js/duitku.js';
+  const apiBase = isProduction ? 'https://api.mayar.id' : 'https://api.mayar.io';
 
   return {
-    merchantCode,
     apiKey,
+    webhookSecret,
     env: isProduction ? 'production' : 'sandbox',
-    configured: Boolean(merchantCode && apiKey),
+    configured: Boolean(apiKey),
+    webhookConfigured: Boolean(webhookSecret),
     apiBase,
-    popJsUrl,
   };
 }
 
@@ -62,11 +72,44 @@ function resolvePublicAppUrl(req: Request): string {
   return `http://localhost:${PORT}`;
 }
 
-function timingSafeHexEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a.toLowerCase(), 'utf8');
-  const bufB = Buffer.from(b.toLowerCase(), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+function timingSafeSecretEqual(expected: string, actual: string): boolean {
+  const hashA = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(actual, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function rememberOrder(order: TrackedMayarOrder) {
+  // Keep bounded in-memory map to prevent unbounded growth
+  if (trackedOrdersByOrderId.size > 500) {
+    const oldestKey = trackedOrdersByOrderId.keys().next().value;
+    if (oldestKey) {
+      const old = trackedOrdersByOrderId.get(oldestKey);
+      trackedOrdersByOrderId.delete(oldestKey);
+      if (old?.invoiceId) trackedOrdersByInvoiceId.delete(old.invoiceId);
+      if (old?.transactionId) trackedOrdersByTransactionId.delete(old.transactionId);
+    }
+  }
+  trackedOrdersByOrderId.set(order.orderId, order);
+  if (order.invoiceId) trackedOrdersByInvoiceId.set(order.invoiceId, order);
+  if (order.transactionId) trackedOrdersByTransactionId.set(order.transactionId, order);
+}
+
+function mapMayarStatus(rawStatus: string, eventName = ''): 'paid' | 'pending' | 'cancel' {
+  const s = rawStatus.trim().toUpperCase();
+  const ev = eventName.trim().toLowerCase();
+  if (
+    s === 'SUCCESS' ||
+    s === 'PAID' ||
+    s === 'SETTLED' ||
+    s === 'COMPLETED' ||
+    (ev === 'payment.received' && (!s || s === 'SUCCESS' || s === 'PAID'))
+  ) {
+    return 'paid';
+  }
+  if (s === 'EXPIRED' || s === 'FAILED' || s === 'CANCELLED' || s === 'CANCELED' || s === 'CLOSED') {
+    return 'cancel';
+  }
+  return 'pending';
 }
 
 function broadcastPaymentEvent(payload: Record<string, unknown>) {
@@ -94,21 +137,23 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    const cfg = getDuitkuSettings();
+    const cfg = getMayarSettings();
     res.json({
       ok: true,
-      gateway: 'duitku',
+      gateway: 'mayar',
       mode: cfg.env,
       configured: cfg.configured,
+      webhookConfigured: cfg.webhookConfigured,
     });
   });
 
-  app.get('/api/duitku/config', (_req, res) => {
-    const cfg = getDuitkuSettings();
+  app.get('/api/mayar/config', (_req, res) => {
+    const cfg = getMayarSettings();
     res.json({
-      popJsUrl: cfg.popJsUrl,
+      gateway: 'mayar',
       env: cfg.env,
       configured: cfg.configured,
+      webhookConfigured: cfg.webhookConfigured,
     });
   });
 
@@ -137,19 +182,18 @@ async function startServer() {
     });
   });
 
-  app.post('/api/duitku/create-transaction', async (req, res) => {
-    const cfg = getDuitkuSettings();
+  app.post('/api/mayar/create-transaction', async (req, res) => {
+    const cfg = getMayarSettings();
     if (!cfg.configured) {
       res.status(503).json({
-        error:
-          'Duitku belum dikonfigurasi di server. Tambahkan DUITKU_MERCHANT_CODE dan DUITKU_API_KEY di Secrets.',
+        error: 'Mayar belum dikonfigurasi di server. Tambahkan MAYAR_API_KEY di Secrets.',
       });
       return;
     }
 
     const body = req.body as {
       items?: unknown;
-      customer?: { name?: unknown; address?: unknown; email?: unknown };
+      customer?: { name?: unknown; address?: unknown; email?: unknown; mobile?: unknown };
       promoCode?: unknown;
       discount?: unknown;
       shippingFee?: unknown;
@@ -170,7 +214,14 @@ async function startServer() {
       const name = String(rawItem?.name || '').trim().slice(0, 120);
       const price = Math.round(Number(rawItem?.price));
       const qty = Math.round(Number(rawItem?.qty));
-      if (!name || !Number.isFinite(price) || price <= 0 || !Number.isFinite(qty) || qty <= 0 || qty > 500) {
+      if (
+        !name ||
+        !Number.isFinite(price) ||
+        price <= 0 ||
+        !Number.isFinite(qty) ||
+        qty <= 0 ||
+        qty > 500
+      ) {
         res.status(400).json({ error: 'Item pesanan memiliki harga atau jumlah tidak valid.' });
         return;
       }
@@ -188,7 +239,7 @@ async function startServer() {
       : 0;
     const distanceKm = Number(body.distanceKm);
     const fullTotal = Math.max(0, subtotal - discount + shippingFee);
-    const paymentScheme = body.paymentScheme === 'full' ? 'full' : 'dp45';
+    const paymentScheme: 'dp45' | 'full' = body.paymentScheme === 'full' ? 'full' : 'dp45';
     const grossAmount = paymentScheme === 'full' ? fullTotal : Math.round(fullTotal * 0.45);
     if (!Number.isFinite(grossAmount) || grossAmount < 1000) {
       res.status(400).json({
@@ -210,14 +261,10 @@ async function startServer() {
     const customerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
       ? rawEmail
       : 'pelanggan@risebowlsyifaudin.id';
+    const rawMobile = String(body.customer?.mobile || '').replace(/[^\d+]/g, '').slice(0, 20);
+    const customerMobile = rawMobile.length >= 9 ? rawMobile : '083856547027';
 
     const orderId = `RBS-${Date.now()}-${crypto.randomInt(100, 999)}`;
-    const timestamp = String(Date.now());
-    const signature = crypto
-      .createHash('sha256')
-      .update(`${cfg.merchantCode}${timestamp}${cfg.apiKey}`)
-      .digest('hex');
-
     const promoLabel = body.promoCode ? ` (Promo ${String(body.promoCode).slice(0, 20)})` : '';
     const distPart =
       Number.isFinite(distanceKm) && distanceKm > 0 ? ` (${distanceKm.toFixed(1)} km)` : '';
@@ -230,139 +277,287 @@ async function startServer() {
       .map((it) => `${it.name} x${it.quantity}`)
       .join(', ')}${promoLabel}${shippingPart}`.slice(0, 250);
 
+    const invoiceItems =
+      paymentScheme === 'dp45'
+        ? [
+            {
+              quantity: 1,
+              rate: grossAmount,
+              description: `DP 45% PO (Total Rp ${fullTotal.toLocaleString('id-ID')})`.slice(0, 120),
+            },
+          ]
+        : discount > 0
+          ? [
+              {
+                quantity: 1,
+                rate: grossAmount,
+                description: productDetails.slice(0, 120),
+              },
+            ]
+          : [
+              ...sanitizedItems.map((it) => ({
+                quantity: it.quantity,
+                rate: it.price,
+                description: it.name.slice(0, 120),
+              })),
+              ...(shippingFee > 0
+                ? [
+                    {
+                      quantity: 1,
+                      rate: shippingFee,
+                      description: `Ongkos Kirim${distPart}`.slice(0, 120),
+                    },
+                  ]
+                : []),
+            ];
+
     const appBaseUrl = resolvePublicAppUrl(req);
-    const duitkuPayload: Record<string, unknown> = {
-      paymentAmount: grossAmount,
-      merchantOrderId: orderId,
-      productDetails,
-      additionalParam: customerAddress.slice(0, 200),
-      merchantUserInfo: customerName,
-      customerVaName: customerName,
+    const expiredAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+    const mayarPayload = {
+      name: customerName,
       email: customerEmail,
-      callbackUrl: `${appBaseUrl}/api/duitku/callback`,
-      returnUrl: `${appBaseUrl}/`,
-      expiryPeriod: 60,
+      mobile: customerMobile,
+      redirectUrl: `${appBaseUrl}/?mayar_order=${encodeURIComponent(orderId)}`,
+      description: productDetails,
+      expiredAt,
+      items: invoiceItems,
+      extraData: {
+        orderId,
+        noCustomer: orderId,
+        idProd: paymentScheme,
+      },
     };
 
-    if (paymentScheme === 'dp45') {
-      duitkuPayload.itemDetails = [
-        {
-          name: `DP 45% PO (Total Rp ${fullTotal.toLocaleString('id-ID')})`.slice(0, 100),
-          price: grossAmount,
-          quantity: 1,
-        },
-      ];
-    } else if (discount === 0) {
-      duitkuPayload.itemDetails =
-        shippingFee > 0
-          ? [...sanitizedItems, { name: `Ongkos Kirim${distPart}`, price: shippingFee, quantity: 1 }]
-          : sanitizedItems;
-    }
-
     try {
-      const response = await fetch(`${cfg.apiBase}/api/merchant/createInvoice`, {
+      const response = await fetch(`${cfg.apiBase}/hl/v1/invoice/create`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
-          'x-duitku-signature': signature,
-          'x-duitku-timestamp': timestamp,
-          'x-duitku-merchantcode': cfg.merchantCode,
+          Authorization: `Bearer ${cfg.apiKey}`,
         },
-        body: JSON.stringify(duitkuPayload),
+        body: JSON.stringify(mayarPayload),
       });
 
       const rawText = await response.text();
-      let data: {
-        reference?: string;
-        paymentUrl?: string;
-        statusCode?: string;
-        statusMessage?: string;
-        Message?: string;
+      let parsed: {
+        statusCode?: number;
+        messages?: string;
+        message?: string;
+        data?: {
+          id?: string;
+          transactionId?: string;
+          link?: string;
+          expiredAt?: number;
+        };
       } = {};
       try {
-        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+        parsed = rawText ? (JSON.parse(rawText) as typeof parsed) : {};
       } catch {
-        data = {};
+        parsed = {};
       }
 
-      if (!response.ok || !data.reference) {
+      const invoiceId = parsed.data?.id ? String(parsed.data.id) : '';
+      const transactionId = parsed.data?.transactionId ? String(parsed.data.transactionId) : '';
+      const paymentUrl =
+        typeof parsed.data?.link === 'string' && /^https:\/\//i.test(parsed.data.link)
+          ? parsed.data.link
+          : undefined;
+
+      if (!response.ok || !paymentUrl || !invoiceId) {
         res.status(502).json({
-          error: data.statusMessage || data.Message || 'Gagal membuat transaksi ke Duitku.',
+          error: parsed.messages || parsed.message || 'Gagal membuat tagihan ke Mayar.',
         });
         return;
       }
 
-      const safePaymentUrl =
-        typeof data.paymentUrl === 'string' && /^https:\/\//i.test(data.paymentUrl)
-          ? data.paymentUrl
-          : undefined;
+      rememberOrder({
+        orderId,
+        invoiceId,
+        transactionId,
+        grossAmount,
+        customerName,
+        customerAddress,
+        paymentScheme,
+        status: 'pending',
+        createdAt: Date.now(),
+      });
 
       res.json({
         order_id: orderId,
-        reference: data.reference,
-        paymentUrl: safePaymentUrl,
+        invoice_id: invoiceId,
+        transaction_id: transactionId,
+        paymentUrl,
         gross_amount: grossAmount,
       });
     } catch {
-      res.status(502).json({ error: 'Tidak dapat menghubungi server Duitku.' });
+      res.status(502).json({ error: 'Tidak dapat menghubungi server Mayar.' });
     }
   });
 
-  app.post('/api/duitku/callback', (req, res) => {
-    const cfg = getDuitkuSettings();
+  app.get('/api/mayar/status', async (req, res) => {
+    const cfg = getMayarSettings();
     if (!cfg.configured) {
-      res.status(503).send('Duitku not configured');
+      res.status(503).json({
+        error: 'Mayar belum dikonfigurasi di server. Tambahkan MAYAR_API_KEY di Secrets.',
+      });
+      return;
+    }
+
+    const invoiceId = String(req.query.invoiceId || '').trim();
+    const orderId = String(req.query.orderId || '').trim();
+    const tracked =
+      (invoiceId && trackedOrdersByInvoiceId.get(invoiceId)) ||
+      (orderId && trackedOrdersByOrderId.get(orderId)) ||
+      undefined;
+
+    const targetInvoiceId = invoiceId || tracked?.invoiceId || '';
+    if (!targetInvoiceId || !/^[a-zA-Z0-9-]+$/.test(targetInvoiceId)) {
+      res.status(400).json({ error: 'ID tagihan Mayar tidak valid.' });
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `${cfg.apiBase}/hl/v1/invoice/${encodeURIComponent(targetInvoiceId)}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+        }
+      );
+
+      const rawText = await response.text();
+      let parsed: {
+        data?: {
+          id?: string;
+          transactionId?: string;
+          status?: string;
+          amount?: number;
+          paymentMethod?: string;
+        };
+      } = {};
+      try {
+        parsed = rawText ? (JSON.parse(rawText) as typeof parsed) : {};
+      } catch {
+        parsed = {};
+      }
+
+      if (!response.ok || !parsed.data) {
+        res.status(502).json({ error: 'Gagal memeriksa status tagihan Mayar.' });
+        return;
+      }
+
+      const rawStatus = String(parsed.data.status || 'UNPAID');
+      const paymentStatus = mapMayarStatus(rawStatus);
+      const resolvedOrderId = tracked?.orderId || orderId || targetInvoiceId;
+
+      if (tracked && paymentStatus !== tracked.status) {
+        tracked.status = paymentStatus;
+        broadcastPaymentEvent({
+          order_id: resolvedOrderId,
+          invoice_id: targetInvoiceId,
+          payment_status: paymentStatus,
+          payment_type: parsed.data.paymentMethod || 'Mayar',
+          gross_amount: Number(parsed.data.amount || tracked.grossAmount || 0),
+          customer: {
+            name: tracked.customerName,
+            address: tracked.customerAddress,
+          },
+        });
+      }
+
+      res.json({
+        order_id: resolvedOrderId,
+        invoice_id: targetInvoiceId,
+        payment_status: paymentStatus,
+        raw_status: rawStatus,
+        payment_type: parsed.data.paymentMethod || 'Mayar',
+        gross_amount: Number(parsed.data.amount || tracked?.grossAmount || 0),
+      });
+    } catch {
+      res.status(502).json({ error: 'Tidak dapat menghubungi server Mayar.' });
+    }
+  });
+
+  app.post('/api/mayar/webhook', (req, res) => {
+    const cfg = getMayarSettings();
+    if (!cfg.webhookConfigured) {
+      res.status(503).json({ error: 'MAYAR_WEBHOOK_SECRET not configured' });
+      return;
+    }
+
+    const tokenFromQuery = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const tokenFromHeader = String(
+      req.get('x-callback-token') || req.get('x-mayar-token') || ''
+    ).trim();
+    const providedToken = tokenFromQuery || tokenFromHeader;
+
+    if (!providedToken || !timingSafeSecretEqual(cfg.webhookSecret, providedToken)) {
+      res.status(401).json({ error: 'Invalid webhook token' });
       return;
     }
 
     const body = req.body as {
-      merchantCode?: unknown;
-      amount?: unknown;
-      merchantOrderId?: unknown;
-      signature?: unknown;
-      resultCode?: unknown;
-      paymentCode?: unknown;
+      event?: unknown;
+      data?: {
+        id?: unknown;
+        transactionId?: unknown;
+        productId?: unknown;
+        status?: unknown;
+        amount?: unknown;
+        paymentMethod?: unknown;
+        customerName?: unknown;
+        extraData?: {
+          orderId?: unknown;
+          noCustomer?: unknown;
+        };
+      };
     };
 
-    const merchantCode = String(body?.merchantCode || '');
-    const amount = String(body?.amount || '');
-    const merchantOrderId = String(body?.merchantOrderId || '');
-    const incomingSig = String(body?.signature || '');
-    const resultCode = String(body?.resultCode || '');
-    const paymentCode = String(body?.paymentCode || 'duitku');
-
-    if (!merchantCode || !amount || !merchantOrderId || !incomingSig) {
-      res.status(400).send('Invalid callback payload');
+    const eventName = String(body?.event || '');
+    const data = body?.data;
+    if (!data || typeof data !== 'object') {
+      res.status(400).json({ error: 'Invalid webhook payload' });
       return;
     }
 
-    if (merchantCode !== cfg.merchantCode) {
-      res.status(403).send('Invalid merchantCode');
+    const txId = String(data.transactionId || '');
+    const productId = String(data.productId || data.id || '');
+    const extraOrderId = String(data.extraData?.orderId || data.extraData?.noCustomer || '');
+
+    const tracked =
+      (extraOrderId && trackedOrdersByOrderId.get(extraOrderId)) ||
+      (txId && trackedOrdersByTransactionId.get(txId)) ||
+      (productId && trackedOrdersByInvoiceId.get(productId)) ||
+      undefined;
+
+    const resolvedOrderId = extraOrderId || tracked?.orderId || txId || productId;
+    if (!resolvedOrderId) {
+      res.status(400).json({ error: 'Missing transaction identifier' });
       return;
     }
 
-    const expectedSig = crypto
-      .createHash('md5')
-      .update(`${cfg.merchantCode}${amount}${merchantOrderId}${cfg.apiKey}`)
-      .digest('hex');
-
-    if (!timingSafeHexEqual(expectedSig, incomingSig)) {
-      res.status(403).send('Invalid signature');
-      return;
+    const paymentStatus = mapMayarStatus(String(data.status || ''), eventName);
+    if (tracked) {
+      tracked.status = paymentStatus;
     }
-
-    const paymentStatus =
-      resultCode === '00' ? 'paid' : resultCode === '01' ? 'pending' : 'cancel';
 
     broadcastPaymentEvent({
-      order_id: merchantOrderId,
+      order_id: resolvedOrderId,
+      invoice_id: tracked?.invoiceId || productId || undefined,
       payment_status: paymentStatus,
-      payment_type: paymentCode,
-      gross_amount: Number(amount) || 0,
+      payment_type: String(data.paymentMethod || 'Mayar'),
+      gross_amount: Number(data.amount || tracked?.grossAmount || 0),
+      customer: {
+        name: String(data.customerName || tracked?.customerName || 'Pelanggan'),
+        address: tracked?.customerAddress || '',
+      },
     });
 
-    res.status(200).send('OK');
+    res.status(200).json({ ok: true });
   });
 
   const httpServer = http.createServer(app);

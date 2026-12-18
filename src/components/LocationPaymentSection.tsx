@@ -339,7 +339,7 @@ export function LocationPaymentSection({
                 Pelunasan 55% Saat Diantar
               </p>
               <p className="text-[11px] text-roast/70">
-                Untuk PO wajib bayar dulu DP 45% via DANA, Rekening BCA, atau Duitku; sisanya
+                Untuk PO wajib bayar dulu DP 45% via DANA, Rekening BCA, atau Mayar; sisanya
                 dibayar tunai saat pesanan tiba.
               </p>
             </div>
