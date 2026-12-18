@@ -17,6 +17,7 @@ import {
   DEFAULT_PROMOS,
   DEFAULT_SETTINGS,
   DELIVERY_AREAS,
+  FIXED_PAYMENT_SETTINGS,
   STORAGE_KEYS,
   calculateOrderPricing,
   getAllOrderableItems,
@@ -74,11 +75,11 @@ export default function App() {
 
   const [settings, setSettings] = useState<StoreSettings>(() => {
     const parsed = loadStoredJson<Partial<StoreSettings>>(STORAGE_KEYS.SETTINGS, {});
-    const merged = { ...DEFAULT_SETTINGS, ...(parsed || {}) };
-    if (!merged.bankName || !merged.bankName.trim()) {
-      merged.bankName = 'BCA';
-    }
-    return merged;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...(parsed || {}),
+      ...FIXED_PAYMENT_SETTINGS,
+    };
   });
 
   const [notifs, setNotifs] = useState<PaymentNotif[]>(() => {
@@ -427,8 +428,12 @@ export default function App() {
   }
 
   function handleSaveSettings(nextSettings: StoreSettings) {
-    setSettings(nextSettings);
-    saveStoredJson(STORAGE_KEYS.SETTINGS, nextSettings);
+    const enforced: StoreSettings = {
+      ...nextSettings,
+      ...FIXED_PAYMENT_SETTINGS,
+    };
+    setSettings(enforced);
+    saveStoredJson(STORAGE_KEYS.SETTINGS, enforced);
   }
 
   function handleAddPaymentNotif(notif: PaymentNotif) {

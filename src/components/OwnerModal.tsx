@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   DAY_DISPLAY_ORDER,
   DAY_NAMES,
+  FIXED_PAYMENT_SETTINGS,
   formatRupiah,
   type MenuCategory,
   type MenuItem,
@@ -414,11 +415,7 @@ export function OwnerModal({
       gmapsUrl: settingsDraft.gmapsUrl.trim(),
       lat: Number.isFinite(latVal) ? latVal : -6.6957929,
       lng: Number.isFinite(lngVal) ? lngVal : 108.4284848,
-      danaNumber: settingsDraft.danaNumber.trim(),
-      danaName: settingsDraft.danaName.trim(),
-      bankName: settingsDraft.bankName.trim() || 'BCA',
-      bankNumber: settingsDraft.bankNumber.trim(),
-      bankHolder: settingsDraft.bankHolder.trim(),
+      ...FIXED_PAYMENT_SETTINGS,
       duitkuUrl: settingsDraft.duitkuUrl.trim().replace(/\/+$/, ''),
       shippingBaseKm: Number.isFinite(baseKmVal) ? Math.min(25, Math.max(0.5, baseKmVal)) : 1,
       shippingBaseFee: Number.isFinite(baseFeeVal) ? Math.max(0, baseFeeVal) : 2000,
@@ -1357,9 +1354,14 @@ export function OwnerModal({
                       </div>
 
                       <div className="bg-cream-soft rounded-2xl p-4 border border-cream-border space-y-3">
-                        <h3 className="font-heading font-extrabold text-sm text-roast">
-                          Rekening Transfer DANA
-                        </h3>
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-heading font-extrabold text-sm text-roast">
+                            Rekening Transfer DANA
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-full bg-leaf/12 text-leaf text-[10px] font-extrabold">
+                            Alat Pembayaran Tetap
+                          </span>
+                        </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label htmlFor="set-dana-number" className="block text-xs font-semibold text-roast/80 mb-1">
@@ -1368,15 +1370,9 @@ export function OwnerModal({
                             <input
                               id="set-dana-number"
                               type="text"
-                              value={settingsDraft.danaNumber}
-                              onChange={(e) =>
-                                setSettingsDraft((prev) => ({
-                                  ...prev,
-                                  danaNumber: e.target.value,
-                                }))
-                              }
-                              placeholder="Contoh: 0838-5654-7027"
-                              className="w-full px-3.5 py-2 rounded-xl bg-cream border border-cream-border text-sm text-roast focus:outline-none focus:border-terracotta"
+                              readOnly
+                              value={FIXED_PAYMENT_SETTINGS.danaNumber}
+                              className="w-full px-3.5 py-2 rounded-xl bg-cream/70 border border-cream-border text-sm font-semibold text-roast/85 cursor-not-allowed focus:outline-none"
                             />
                           </div>
                           <div>
@@ -1386,24 +1382,23 @@ export function OwnerModal({
                             <input
                               id="set-dana-name"
                               type="text"
-                              value={settingsDraft.danaName}
-                              onChange={(e) =>
-                                setSettingsDraft((prev) => ({
-                                  ...prev,
-                                  danaName: e.target.value,
-                                }))
-                              }
-                              placeholder="Nama pemilik akun DANA"
-                              className="w-full px-3.5 py-2 rounded-xl bg-cream border border-cream-border text-sm text-roast focus:outline-none focus:border-terracotta"
+                              readOnly
+                              value={FIXED_PAYMENT_SETTINGS.danaName}
+                              className="w-full px-3.5 py-2 rounded-xl bg-cream/70 border border-cream-border text-sm font-semibold text-roast/85 cursor-not-allowed focus:outline-none"
                             />
                           </div>
                         </div>
                       </div>
 
                       <div className="bg-cream-soft rounded-2xl p-4 border border-cream-border space-y-3">
-                        <h3 className="font-heading font-extrabold text-sm text-roast">
-                          Rekening BCA (Transfer Bank)
-                        </h3>
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-heading font-extrabold text-sm text-roast">
+                            Rekening BCA (Transfer Bank)
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-full bg-leaf/12 text-leaf text-[10px] font-extrabold">
+                            Alat Pembayaran Tetap
+                          </span>
+                        </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <label htmlFor="set-bank-name" className="block text-xs font-semibold text-roast/80 mb-1">
@@ -1412,15 +1407,9 @@ export function OwnerModal({
                             <input
                               id="set-bank-name"
                               type="text"
-                              value={settingsDraft.bankName}
-                              onChange={(e) =>
-                                setSettingsDraft((prev) => ({
-                                  ...prev,
-                                  bankName: e.target.value,
-                                }))
-                              }
-                              placeholder="BCA"
-                              className="w-full px-3.5 py-2 rounded-xl bg-cream border border-cream-border text-sm text-roast focus:outline-none focus:border-terracotta"
+                              readOnly
+                              value={FIXED_PAYMENT_SETTINGS.bankName}
+                              className="w-full px-3.5 py-2 rounded-xl bg-cream/70 border border-cream-border text-sm font-semibold text-roast/85 cursor-not-allowed focus:outline-none"
                             />
                           </div>
                           <div>
@@ -1430,15 +1419,9 @@ export function OwnerModal({
                             <input
                               id="set-bank-number"
                               type="text"
-                              value={settingsDraft.bankNumber}
-                              onChange={(e) =>
-                                setSettingsDraft((prev) => ({
-                                  ...prev,
-                                  bankNumber: e.target.value,
-                                }))
-                              }
-                              placeholder="Masukkan nomor rekening"
-                              className="w-full px-3.5 py-2 rounded-xl bg-cream border border-cream-border text-sm text-roast focus:outline-none focus:border-terracotta"
+                              readOnly
+                              value={FIXED_PAYMENT_SETTINGS.bankNumber}
+                              className="w-full px-3.5 py-2 rounded-xl bg-cream/70 border border-cream-border text-sm font-semibold text-roast/85 cursor-not-allowed focus:outline-none"
                             />
                           </div>
                           <div>
@@ -1448,15 +1431,9 @@ export function OwnerModal({
                             <input
                               id="set-bank-holder"
                               type="text"
-                              value={settingsDraft.bankHolder}
-                              onChange={(e) =>
-                                setSettingsDraft((prev) => ({
-                                  ...prev,
-                                  bankHolder: e.target.value,
-                                }))
-                              }
-                              placeholder="Nama pemilik rekening"
-                              className="w-full px-3.5 py-2 rounded-xl bg-cream border border-cream-border text-sm text-roast focus:outline-none focus:border-terracotta"
+                              readOnly
+                              value={FIXED_PAYMENT_SETTINGS.bankHolder}
+                              className="w-full px-3.5 py-2 rounded-xl bg-cream/70 border border-cream-border text-sm font-semibold text-roast/85 cursor-not-allowed focus:outline-none"
                             />
                           </div>
                         </div>

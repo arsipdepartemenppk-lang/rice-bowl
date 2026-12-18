@@ -144,17 +144,21 @@ export const HERO_IMAGE = '/src/assets/images/hero_bowls.jpg';
 export const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
 export const DAY_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
+export const FIXED_PAYMENT_SETTINGS = {
+  danaNumber: '083856547027',
+  danaName: 'AHMAD SYIFAUDIN',
+  bankName: 'BCA',
+  bankNumber: '774 - 656 - 1210',
+  bankHolder: "AHMAD SYIFA'UDIN",
+} as const;
+
 export const DEFAULT_SETTINGS: StoreSettings = {
   storeAddress:
     'gang tajug Abah Thohir No.depan, Pegagan, Kec. Palimanan, Kabupaten Cirebon, Jawa Barat 45171',
   gmapsUrl: 'https://maps.app.goo.gl/JY3sJ6vQeSPJ3dpY9',
   lat: -6.6957929,
   lng: 108.4284848,
-  danaNumber: '',
-  danaName: '',
-  bankName: 'BCA',
-  bankNumber: '',
-  bankHolder: '',
+  ...FIXED_PAYMENT_SETTINGS,
   duitkuEnabled: true,
   duitkuUrl: '',
   shippingBaseKm: 1,

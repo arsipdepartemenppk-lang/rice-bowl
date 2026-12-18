@@ -316,7 +316,12 @@ export function LocationPaymentSection({
             {hasBank && (
               <button
                 type="button"
-                onClick={() => onCopy(settings.bankNumber, 'No. Rekening disalin!')}
+                onClick={() =>
+                  onCopy(
+                    settings.bankNumber.replace(/[\s-]+/g, ''),
+                    'No. Rekening BCA disalin!'
+                  )
+                }
                 className="self-start text-xs font-bold text-terracotta hover:underline"
               >
                 Salin No. Rek

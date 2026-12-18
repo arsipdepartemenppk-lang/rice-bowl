@@ -767,7 +767,12 @@ export function CartDrawer({
                     </div>
                     <button
                       type="button"
-                      onClick={() => onCopy(settings.bankNumber, `No. Rekening ${bankLabel} disalin!`)}
+                      onClick={() =>
+                        onCopy(
+                          settings.bankNumber.replace(/[\s-]+/g, ''),
+                          `No. Rekening ${bankLabel} disalin!`
+                        )
+                      }
                       className="shrink-0 text-terracotta font-bold hover:underline"
                     >
                       Salin
