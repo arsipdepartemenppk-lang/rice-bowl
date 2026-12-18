@@ -1,0 +1,6 @@
+{
+  "name": "Rice bowl Syifaudin",
+  "description": "Rice bowl segar dan hangat dengan bumbu rumahan asli Palimanan, Kabupaten Cirebon. Pesan praktis dengan sistem Pre-Order (PO) langsung via WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

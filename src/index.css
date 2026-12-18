@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --color-terracotta: #C85A27;
+  --color-terracotta-dark: #A8481D;
+  --color-roast: #3E2723;
+  --color-gold: #E09F3E;
+  --color-leaf: #5E8C31;
+  --color-cream: #FFF8EE;
+  --color-cream-soft: #FFFDF9;
+  --color-cream-border: #ECDDC9;
+
+  --font-heading: 'Nunito', ui-rounded, system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+
+  --shadow-warm: 0 10px 30px -12px rgba(62, 39, 35, 0.14);
+  --shadow-warm-sm: 0 4px 14px -6px rgba(62, 39, 35, 0.10);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #FFF8EE;
+  color: #3E2723;
+  font-family: var(--font-body);
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, .font-heading {
+  font-family: var(--font-heading);
+}
+
+.hero-grain {
+  background-image:
+    radial-gradient(circle at 15% 20%, rgba(224, 159, 62, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 85% 15%, rgba(200, 90, 39, 0.10) 0%, transparent 40%),
+    radial-gradient(circle at 75% 85%, rgba(94, 140, 49, 0.08) 0%, transparent 42%);
+}
+
+.faq-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.25s ease;
+}
+
+.faq-item[data-open="true"] .faq-content {
+  grid-template-rows: 1fr;
+}
+
+.faq-inner {
+  overflow: hidden;
+}
+
+.faq-chevron {
+  transition: transform 0.25s ease;
+}
+
+.faq-item[data-open="true"] .faq-chevron {
+  transform: rotate(180deg);
+}
+
+@keyframes popIn {
+  0% {
+    transform: scale(0.95) translateY(8px);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.toast-anim {
+  animation: popIn 0.2s ease-out;
+}
